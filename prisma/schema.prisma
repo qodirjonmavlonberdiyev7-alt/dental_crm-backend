@@ -1,0 +1,344 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── ENUMS ───────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  CLINIC_ADMIN
+  DOCTOR
+  ASSISTANT
+  NURSE
+  PATIENT
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+  INSURANCE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  PARTIAL
+  REFUNDED
+}
+
+enum NotificationChannel {
+  SMS
+  EMAIL
+  TELEGRAM
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  VIEW
+  EXPORT
+}
+
+enum FileType {
+  XRAY
+  REPORT
+  PHOTO
+  DOCUMENT
+  OTHER
+}
+
+// ─── MODELS ──────────────────────────────────────────────────────────────────
+
+model Clinic {
+  id            String   @id @default(uuid())
+  clinicNumber  String?  @unique
+  name          String
+  district      String?
+  address       String?
+  phone         String?
+  email         String?
+  timezone      String   @default("Asia/Tashkent")
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  users        UserClinic[]
+  patients     Patient[]
+  appointments Appointment[]
+  services     Service[]
+  auditLogs    AuditLog[]
+
+  @@map("clinics")
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  phone        String?   @unique
+  password     String
+  firstName    String
+  lastName     String
+  role         UserRole
+  isActive     Boolean   @default(true)
+  refreshToken String?
+  avatar       String?
+  lastLoginAt  DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  clinics           UserClinic[]
+  appointments      Appointment[]     @relation("DoctorAppointments")
+  treatments        Treatment[]
+  auditLogs         AuditLog[]
+  notifications     Notification[]
+  patientProfile    Patient?
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+model UserClinic {
+  id        String   @id @default(uuid())
+  userId    String
+  clinicId  String
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clinicId])
+  @@map("user_clinics")
+}
+
+model Patient {
+  id             String    @id @default(uuid())
+  userId         String?   @unique
+  clinicId       String
+  fullName       String
+  email          String?
+  phone          String
+  dateOfBirth    DateTime?
+  gender         String?
+  address        String?
+  bloodType      String?
+  allergies      String[]
+  medicalHistory String?
+  emergencyName  String?
+  emergencyPhone String?
+  notes          String?
+  isActive       Boolean   @default(true)
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User?         @relation(fields: [userId], references: [id])
+  clinic       Clinic        @relation(fields: [clinicId], references: [id])
+  appointments Appointment[]
+  treatments   Treatment[]
+  payments     Payment[]
+  debts        Debt[]
+  files        PatientFile[]
+
+  @@index([clinicId])
+  @@index([phone])
+  @@index([fullName])
+  @@map("patients")
+}
+
+model Appointment {
+  id          String            @id @default(uuid())
+  clinicId    String
+  patientId   String
+  doctorId    String
+  serviceId   String?
+  title       String
+  notes       String?
+  startTime   DateTime
+  endTime     DateTime
+  status      AppointmentStatus @default(PENDING)
+  reminderAt  DateTime?
+  cancelReason String?
+  deletedAt   DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  clinic    Clinic     @relation(fields: [clinicId], references: [id])
+  patient   Patient    @relation(fields: [patientId], references: [id])
+  doctor    User       @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  service   Service?   @relation(fields: [serviceId], references: [id])
+  treatment Treatment?
+
+  @@index([clinicId, startTime, endTime])
+  @@index([doctorId, startTime])
+  @@index([patientId])
+  @@index([status])
+  @@map("appointments")
+}
+
+model Treatment {
+  id            String   @id @default(uuid())
+  patientId     String
+  doctorId      String
+  appointmentId String?  @unique
+  toothNumber   Int?
+  procedure     String
+  diagnosis     String?
+  notes         String?
+  price         Decimal  @db.Decimal(10, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  patient     Patient     @relation(fields: [patientId], references: [id])
+  doctor      User        @relation(fields: [doctorId], references: [id])
+  appointment Appointment? @relation(fields: [appointmentId], references: [id])
+
+  @@index([patientId])
+  @@index([doctorId])
+  @@map("treatments")
+}
+
+model Service {
+  id          String   @id @default(uuid())
+  clinicId    String
+  name        String
+  description String?
+  price       Decimal  @db.Decimal(10, 2)
+  duration    Int      // minutes
+  isActive    Boolean  @default(true)
+  deletedAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  clinic       Clinic        @relation(fields: [clinicId], references: [id])
+  appointments Appointment[]
+
+  @@index([clinicId])
+  @@map("services")
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  patientId     String
+  amount        Decimal       @db.Decimal(10, 2)
+  method        PaymentMethod
+  status        PaymentStatus @default(PENDING)
+  description   String?
+  receiptNumber String?       @unique
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  debt    Debt?
+
+  @@index([patientId])
+  @@index([status])
+  @@index([paidAt])
+  @@map("payments")
+}
+
+model Debt {
+  id          String    @id @default(uuid())
+  patientId   String
+  paymentId   String?   @unique
+  amount      Decimal   @db.Decimal(10, 2)
+  remaining   Decimal   @db.Decimal(10, 2)
+  description String?
+  dueDate     DateTime?
+  isPaid      Boolean   @default(false)
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  patient Patient  @relation(fields: [patientId], references: [id])
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([patientId])
+  @@index([isPaid])
+  @@map("debts")
+}
+
+model PatientFile {
+  id        String    @id @default(uuid())
+  patientId String
+  type      FileType  @default(OTHER)
+  name      String
+  mimeType  String
+  size      Int
+  key       String    // S3 key or local path
+  url       String?
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+  @@map("patient_files")
+}
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String
+  channel   NotificationChannel
+  status    NotificationStatus  @default(PENDING)
+  subject   String?
+  body      String
+  sentAt    DateTime?
+  error     String?
+  createdAt DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String      @id @default(uuid())
+  userId     String?
+  clinicId   String?
+  action     AuditAction
+  entity     String
+  entityId   String?
+  oldValues  Json?
+  newValues  Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime    @default(now())
+
+  user   User?   @relation(fields: [userId], references: [id])
+  clinic Clinic? @relation(fields: [clinicId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
